@@ -1,0 +1,545 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Air Whiteboard: V5 Polished</title>
+    
+    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;600&display=swap" rel="stylesheet">
+    <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.0/css/all.min.css">
+    
+    <script src="https://cdn.jsdelivr.net/npm/@mediapipe/camera_utils/camera_utils.js" crossorigin="anonymous"></script>
+    <script src="https://cdn.jsdelivr.net/npm/@mediapipe/control_utils/control_utils.js" crossorigin="anonymous"></script>
+    <script src="https://cdn.jsdelivr.net/npm/@mediapipe/drawing_utils/drawing_utils.js" crossorigin="anonymous"></script>
+    <script src="https://cdn.jsdelivr.net/npm/@mediapipe/hands/hands.js" crossorigin="anonymous"></script>
+
+    <style>
+        /* --- UI STYLING --- */
+        :root {
+            --glass: rgba(20, 20, 25, 0.9);
+            --border: rgba(255, 255, 255, 0.1);
+            --accent: #3b82f6;
+            --danger: #ef4444;
+            --text: #f3f4f6;
+        }
+
+        body { 
+            margin: 0; padding: 0; 
+            background-color: #0f172a; 
+            color: var(--text);
+            font-family: 'Inter', sans-serif;
+            overflow: hidden; user-select: none;
+        }
+
+        #board-container {
+            position: relative; width: 100vw; height: 100vh;
+            background-image: 
+                linear-gradient(rgba(255,255,255,0.03) 1px, transparent 1px),
+                linear-gradient(90deg, rgba(255,255,255,0.03) 1px, transparent 1px);
+            background-size: 40px 40px;
+        }
+
+        #main_canvas { position: absolute; top: 0; left: 0; z-index: 10; }
+        #temp_canvas { position: absolute; top: 0; left: 0; z-index: 11; pointer-events: none; }
+
+        /* COMPACT TOOLBAR */
+        .toolbar-container {
+            position: absolute; left: 20px; top: 50%; 
+            transform: translateY(-50%);
+            display: flex; flex-direction: column; gap: 10px;
+            z-index: 100;
+            width: 50px; /* Fixed Slim Width */
+        }
+
+        .glass-panel {
+            background: var(--glass);
+            backdrop-filter: blur(10px);
+            border: 1px solid var(--border);
+            border-radius: 12px;
+            padding: 8px; /* Tighter Padding */
+            box-shadow: 0 4px 20px rgba(0, 0, 0, 0.5);
+            display: flex; flex-direction: column; align-items: center; gap: 8px;
+        }
+
+        .tool-btn {
+            width: 34px; height: 34px; /* Smaller Buttons */
+            border-radius: 8px; border: none;
+            background: transparent; color: #9ca3af;
+            cursor: pointer; transition: all 0.2s;
+            font-size: 16px; display: flex;
+            justify-content: center; align-items: center;
+        }
+        .tool-btn:hover { background: rgba(255,255,255,0.1); color: #fff; }
+        .tool-btn.active { background: var(--accent); color: white; }
+        .tool-btn.active-eraser { background: var(--danger); color: white; }
+        .tool-btn.active-laser { background: #ef4444; color: white; }
+
+        /* SLIDER & COLOR PANEL */
+        .settings-panel { padding: 10px 5px; }
+        
+        input[type=range] {
+            writing-mode: bt-lr; /* Vertical Slider hack for some browsers */
+            -webkit-appearance: none; width: 100%; background: transparent;
+        }
+        input[type=range]::-webkit-slider-thumb {
+            -webkit-appearance: none; height: 12px; width: 12px;
+            border-radius: 50%; background: var(--accent); margin-top: -4px; cursor: pointer;
+        }
+        input[type=range]::-webkit-slider-runnable-track {
+            width: 100%; height: 4px; background: rgba(255,255,255,0.2); border-radius: 2px;
+        }
+        
+        #color-display {
+            width: 24px; height: 24px; border-radius: 50%; border: 2px solid #fff;
+            cursor: pointer; margin-bottom: 5px;
+        }
+        #color-picker-input { display: none; }
+
+        /* MODE SWITCHER */
+        .mode-switcher {
+            position: absolute; top: 15px; left: 50%;
+            transform: translateX(-50%);
+            background: var(--glass);
+            border-radius: 20px; padding: 4px;
+            display: flex; gap: 4px;
+            border: 1px solid var(--border);
+            z-index: 100;
+        }
+        .mode-opt {
+            padding: 6px 16px; border-radius: 16px;
+            cursor: pointer; font-size: 13px; font-weight: 600;
+            color: #aaa; transition: 0.2s; display: flex; align-items: center; gap: 6px;
+        }
+        .mode-opt.active { background: var(--accent); color: white; }
+
+        /* WEBCAM */
+        #webcam-wrapper {
+            position: absolute; bottom: 20px; right: 20px;
+            width: 200px; height: 150px;
+            border-radius: 12px; overflow: hidden;
+            border: 2px solid var(--border);
+            background: #000; z-index: 90; opacity: 1; transition: opacity 0.5s;
+        }
+        #input_video { width: 100%; height: 100%; object-fit: cover; transform: scaleX(-1); }
+
+        /* CURSOR */
+        #virtual-cursor {
+            position: absolute; pointer-events: none;
+            border: 2px solid rgba(255, 255, 255, 0.9);
+            border-radius: 50%; transform: translate(-50%, -50%);
+            z-index: 500; transition: width 0.1s, height 0.1s;
+        }
+        #virtual-cursor.pinch { background: rgba(59, 130, 246, 0.5); transform: translate(-50%, -50%) scale(0.8); }
+
+        /* TOAST */
+        #toast {
+            position: absolute; bottom: 30px; left: 50%;
+            transform: translateX(-50%) translateY(20px);
+            background: rgba(0,0,0,0.8); color: white;
+            padding: 8px 20px; border-radius: 50px;
+            font-size: 13px; opacity: 0; transition: 0.3s;
+            pointer-events: none; z-index: 200;
+        }
+    </style>
+</head>
+<body>
+
+    <div id="board-container">
+        <canvas id="main_canvas"></canvas>
+        <canvas id="temp_canvas"></canvas>
+        <div id="virtual-cursor"></div>
+    </div>
+
+    <div class="mode-switcher">
+        <div class="mode-opt active" id="mode-hand" onclick="setMode('hand')"><i class="fas fa-hand-sparkles"></i> Air</div>
+        <div class="mode-opt" id="mode-mouse" onclick="setMode('mouse')"><i class="fas fa-mouse"></i> Mouse</div>
+    </div>
+
+    <div class="toolbar-container">
+        <div class="glass-panel">
+            <button class="tool-btn active" id="btn-pen" onclick="setTool('pen')" title="Pen"><i class="fas fa-pen"></i></button>
+            <button class="tool-btn" id="btn-laser" onclick="setTool('laser')" title="Particle Laser"><i class="fas fa-magic"></i></button>
+            <button class="tool-btn" id="btn-rect" onclick="setTool('rect')" title="Rect"><i class="far fa-square"></i></button>
+            <button class="tool-btn" id="btn-circle" onclick="setTool('circle')" title="Circle"><i class="far fa-circle"></i></button>
+            <button class="tool-btn" id="btn-eraser" onclick="setTool('eraser')" title="Eraser"><i class="fas fa-eraser"></i></button>
+        </div>
+
+        <div class="glass-panel settings-panel">
+            <div id="color-display" style="background-color: #3b82f6;" onclick="document.getElementById('color-picker-input').click()"></div>
+            <input type="color" id="color-picker-input" value="#3b82f6" onchange="setColor(this.value)">
+            <input type="range" id="size-slider" min="2" max="60" value="6" oninput="updateSize(this.value)">
+        </div>
+
+        <div class="glass-panel">
+            <button class="tool-btn" onclick="undo()" title="Undo"><i class="fas fa-undo"></i></button>
+            <button class="tool-btn" onclick="clearBoard()" title="Clear"><i class="fas fa-trash-alt"></i></button>
+            <button class="tool-btn" onclick="downloadBoard()" title="Save"><i class="fas fa-download"></i></button>
+        </div>
+    </div>
+
+    <div id="toast">Notification</div>
+
+    <div id="webcam-wrapper">
+        <video id="input_video" playsinline></video>
+        <div style="position:absolute; bottom:5px; left:5px; font-size:10px; color:rgba(255,255,255,0.6);" id="debug-text">Init...</div>
+    </div>
+
+    <script>
+        // --- CONFIG ---
+        const CONFIG = { width: window.innerWidth, height: window.innerHeight };
+        
+        // --- TOOL MEMORY (FIX 1) ---
+        // Remembers settings for each tool individually
+        const toolSettings = {
+            pen: { size: 6, color: '#3b82f6' },
+            eraser: { size: 40, color: '#000000' }, // Eraser color doesn't matter, acts as mask
+            laser: { size: 15, color: '#ff0000' },
+            rect: { size: 4, color: '#3b82f6' },
+            circle: { size: 4, color: '#3b82f6' }
+        };
+
+        const state = {
+            mode: 'hand',
+            currentTool: 'pen',
+            isDrawing: false,
+            history: [],
+            step: -1
+        };
+
+        // --- DOM ---
+        const canvas = {
+            main: document.getElementById('main_canvas'),
+            temp: document.getElementById('temp_canvas'),
+            ctx: document.getElementById('main_canvas').getContext('2d'),
+            tempCtx: document.getElementById('temp_canvas').getContext('2d')
+        };
+        const cursor = document.getElementById('virtual-cursor');
+        const slider = document.getElementById('size-slider');
+        const colorDisp = document.getElementById('color-display');
+
+        // --- INIT ---
+        function init() {
+            resize();
+            window.addEventListener('resize', resize);
+            setupInputs();
+            saveHistory();
+        }
+
+        function resize() {
+            [canvas.main, canvas.temp].forEach(c => {
+                const temp = document.createElement('canvas');
+                temp.width = c.width; temp.height = c.height;
+                if(c.width > 0) temp.getContext('2d').drawImage(c, 0, 0);
+                c.width = window.innerWidth; c.height = window.innerHeight;
+                if(c.width > 0) c.getContext('2d').drawImage(temp, 0, 0);
+                c.getContext('2d').lineCap = 'round';
+                c.getContext('2d').lineJoin = 'round';
+            });
+        }
+
+        // --- PARTICLE LASER SYSTEM (FIX 3) ---
+        let particles = [];
+        class Particle {
+            constructor(x, y) {
+                this.x = x + (Math.random() - 0.5) * 10;
+                this.y = y + (Math.random() - 0.5) * 10;
+                this.vx = (Math.random() - 0.5) * 2;
+                this.vy = (Math.random() - 0.5) * 2;
+                this.life = 1.0;
+                this.color = toolSettings.laser.color;
+            }
+            update() {
+                this.x += this.vx; this.y += this.vy;
+                this.life -= 0.05; // Fade speed
+            }
+            draw(ctx) {
+                ctx.globalAlpha = this.life;
+                ctx.fillStyle = this.color;
+                ctx.beginPath();
+                ctx.arc(this.x, this.y, 4 * this.life, 0, Math.PI*2);
+                ctx.fill();
+                ctx.globalAlpha = 1.0;
+            }
+        }
+
+        // --- DRAWING LOGIC ---
+        let lastPos = { x: 0, y: 0 };
+        let startPos = { x: 0, y: 0 };
+
+        function startStroke(x, y) {
+            state.isDrawing = true;
+            lastPos = { x, y };
+            startPos = { x, y };
+            if(state.currentTool === 'rect' || state.currentTool === 'circle') cursor.classList.add('pinch');
+        }
+
+        function drawStroke(x, y) {
+            if (!state.isDrawing) return;
+            
+            // 1. LASER (Particle Emitter)
+            if (state.currentTool === 'laser') {
+                // Emit 5 particles per frame at cursor
+                for(let i=0; i<5; i++) particles.push(new Particle(x, y));
+                return;
+            }
+
+            // 2. SHAPES (Preview)
+            const settings = toolSettings[state.currentTool];
+            if (state.currentTool === 'rect' || state.currentTool === 'circle') {
+                canvas.tempCtx.clearRect(0, 0, CONFIG.width, CONFIG.height);
+                canvas.tempCtx.beginPath();
+                canvas.tempCtx.lineWidth = settings.size;
+                canvas.tempCtx.strokeStyle = settings.color;
+                if (state.currentTool === 'rect') {
+                    canvas.tempCtx.rect(startPos.x, startPos.y, x - startPos.x, y - startPos.y);
+                } else {
+                    const r = Math.hypot(x - startPos.x, y - startPos.y);
+                    canvas.tempCtx.arc(startPos.x, startPos.y, r, 0, Math.PI*2);
+                }
+                canvas.tempCtx.stroke();
+                return;
+            }
+
+            // 3. PEN / ERASER
+            const ctx = canvas.ctx;
+            ctx.lineWidth = state.currentTool === 'eraser' ? settings.size : settings.size;
+            ctx.strokeStyle = state.currentTool === 'eraser' ? '#1e1e1e' : settings.color;
+            ctx.globalCompositeOperation = state.currentTool === 'eraser' ? 'destination-out' : 'source-over';
+            
+            ctx.beginPath();
+            ctx.moveTo(lastPos.x, lastPos.y);
+            ctx.quadraticCurveTo(lastPos.x, lastPos.y, (lastPos.x + x)/2, (lastPos.y + y)/2);
+            ctx.lineTo(x, y);
+            ctx.stroke();
+            
+            ctx.globalCompositeOperation = 'source-over';
+            lastPos = { x, y };
+        }
+
+        function endStroke() {
+            if (!state.isDrawing) return;
+            state.isDrawing = false;
+            cursor.classList.remove('pinch');
+
+            if (state.currentTool === 'rect' || state.currentTool === 'circle') {
+                canvas.ctx.drawImage(canvas.temp, 0, 0);
+                canvas.tempCtx.clearRect(0, 0, CONFIG.width, CONFIG.height);
+            }
+            saveHistory();
+        }
+
+        // --- ANIMATION LOOP ---
+        function animate() {
+            // Render Particles
+            if (particles.length > 0) {
+                canvas.tempCtx.clearRect(0, 0, CONFIG.width, CONFIG.height);
+                // Glow effect
+                canvas.tempCtx.shadowBlur = 15; canvas.tempCtx.shadowColor = toolSettings.laser.color;
+                
+                for (let i = particles.length - 1; i >= 0; i--) {
+                    particles[i].update();
+                    particles[i].draw(canvas.tempCtx);
+                    if (particles[i].life <= 0) particles.splice(i, 1);
+                }
+                canvas.tempCtx.shadowBlur = 0; // Reset
+            } else if (state.currentTool === 'laser') {
+                // Clear when no particles left
+                 canvas.tempCtx.clearRect(0, 0, CONFIG.width, CONFIG.height);
+            }
+            requestAnimationFrame(animate);
+        }
+        animate();
+
+        // --- INPUT HANDLING ---
+        function setupInputs() {
+            window.addEventListener('mousedown', e => {
+                if(state.mode !== 'mouse' || e.target.closest('.toolbar-container') || e.target.closest('.mode-switcher')) return;
+                startStroke(e.clientX, e.clientY);
+            });
+            window.addEventListener('mousemove', e => {
+                if(state.mode !== 'mouse') return;
+                updateCursorUI(e.clientX, e.clientY);
+                if(state.isDrawing) drawStroke(e.clientX, e.clientY);
+            });
+            window.addEventListener('mouseup', () => { if(state.mode === 'mouse') endStroke(); });
+            window.addEventListener('keydown', e => {
+                if(e.key === 'z' && e.ctrlKey) undo();
+            });
+        }
+
+        // --- HAND TRACKING (FIX 2: STABILIZATION) ---
+        let handPos = {x:0, y:0};
+        
+        function onResults(results) {
+            if (state.mode !== 'hand') return;
+
+            if (results.multiHandLandmarks && results.multiHandLandmarks.length > 0) {
+                const lm = results.multiHandLandmarks[0];
+                const iTip = lm[8];
+                
+                const rawX = (1 - iTip.x) * CONFIG.width;
+                const rawY = iTip.y * CONFIG.height;
+
+                // DEADZONE & STABILIZATION (Anti-Ghosting)
+                const dist = Math.hypot(rawX - handPos.x, rawY - handPos.y);
+                
+                // If movement is tiny (< 3px) AND we are drawing, ignore it (Stabilizer)
+                // If we are NOT drawing (hovering), allow micro movements for precision
+                if (state.isDrawing && dist < 3) return; 
+
+                const alpha = 0.2; // Smooth factor
+                handPos.x = handPos.x + (rawX - handPos.x) * alpha;
+                handPos.y = handPos.y + (rawY - handPos.y) * alpha;
+
+                updateCursorUI(handPos.x, handPos.y);
+
+                const gesture = detectGesture(lm);
+                document.getElementById('debug-text').innerText = `G: ${gesture}`;
+                handleGesture(gesture, handPos.x, handPos.y);
+            } else {
+                if(state.isDrawing) endStroke();
+            }
+        }
+
+        function detectGesture(lm) {
+            const pinch = Math.hypot(lm[8].x - lm[4].x, lm[8].y - lm[4].y) < 0.06;
+            const indexUp = lm[8].y < lm[6].y;
+            const middleUp = lm[12].y < lm[10].y;
+            
+            if (pinch) return 'PINCH';
+            if (indexUp && !middleUp) return 'POINT';
+            if (indexUp && middleUp) return 'PEACE';
+            return 'HOVER';
+        }
+
+        function handleGesture(gesture, x, y) {
+            if (state.currentTool === 'rect' || state.currentTool === 'circle') {
+                if (gesture === 'PINCH') {
+                    if (!state.isDrawing) startStroke(x, y);
+                    else drawStroke(x, y);
+                } else if (state.isDrawing) endStroke();
+                return;
+            }
+
+            if (gesture === 'POINT') {
+                if(state.currentTool === 'eraser') setTool('pen');
+                if (!state.isDrawing) startStroke(x, y);
+                drawStroke(x, y);
+            } else if (gesture === 'PEACE') {
+                if(state.currentTool !== 'eraser') setTool('eraser');
+                if (!state.isDrawing) startStroke(x, y);
+                drawStroke(x, y);
+            } else {
+                endStroke();
+            }
+        }
+
+        // --- UI LOGIC ---
+        function setTool(t) {
+            // Save current tool settings before switching? 
+            // Actually, we update settings live, so just switch pointer
+            state.currentTool = t;
+
+            // UI Updates
+            document.querySelectorAll('.tool-btn').forEach(b => b.className = 'tool-btn');
+            const btn = document.getElementById(`btn-${t}`);
+            if(t==='eraser') btn.classList.add('active-eraser');
+            else if(t==='laser') btn.classList.add('active-laser');
+            else btn.classList.add('active');
+
+            // RESTORE SIZE/COLOR FOR NEW TOOL (Fix 1)
+            const s = toolSettings[t];
+            slider.value = s.size;
+            colorDisp.style.backgroundColor = s.color;
+            
+            updateCursorStyle();
+            showToast(`${t.toUpperCase()}`);
+        }
+
+        function updateSize(val) {
+            // Save to current tool memory
+            toolSettings[state.currentTool].size = parseInt(val);
+            updateCursorStyle();
+        }
+
+        function setColor(hex) {
+            // Save to current tool memory
+            toolSettings[state.currentTool].color = hex;
+            colorDisp.style.backgroundColor = hex;
+            if(state.currentTool === 'eraser') setTool('pen');
+            updateCursorStyle();
+        }
+
+        function updateCursorUI(x, y) {
+            cursor.style.left = x + 'px'; cursor.style.top = y + 'px';
+        }
+
+        function updateCursorStyle() {
+            const s = toolSettings[state.currentTool];
+            cursor.style.borderColor = state.currentTool === 'eraser' ? '#ef4444' : s.color;
+            cursor.style.width = s.size + 'px';
+            cursor.style.height = s.size + 'px';
+            
+            if (state.currentTool === 'laser') {
+                cursor.style.background = 'transparent'; // Hidden, particles do the work
+                cursor.style.borderColor = 'rgba(255,0,0,0.5)';
+            } else {
+                cursor.style.background = 'transparent';
+            }
+        }
+
+        function setMode(m) {
+            state.mode = m;
+            document.querySelectorAll('.mode-opt').forEach(d=>d.classList.remove('active'));
+            document.getElementById(`mode-${m}`).classList.add('active');
+            document.getElementById('webcam-wrapper').style.opacity = m === 'mouse' ? 0.2 : 1;
+        }
+
+        // --- HISTORY & UTILS ---
+        function saveHistory() {
+            if(state.currentTool === 'laser') return;
+            state.step++;
+            if (state.step < state.history.length) state.history.length = state.step;
+            state.history.push(canvas.main.toDataURL());
+            if(state.history.length > 20) { state.history.shift(); state.step--; }
+        }
+
+        function undo() {
+            if (state.step > 0) {
+                state.step--;
+                const img = new Image();
+                img.src = state.history[state.step];
+                img.onload = () => {
+                    canvas.ctx.clearRect(0, 0, CONFIG.width, CONFIG.height);
+                    canvas.ctx.drawImage(img, 0, 0);
+                };
+                showToast("Undo");
+            }
+        }
+
+        function clearBoard() {
+            canvas.ctx.clearRect(0,0,CONFIG.width,CONFIG.height);
+            canvas.tempCtx.clearRect(0,0,CONFIG.width,CONFIG.height);
+            saveHistory();
+        }
+        function downloadBoard() {
+             const link = document.createElement('a'); link.download = 'whiteboard.png';
+             link.href = canvas.main.toDataURL(); link.click();
+        }
+        function showToast(msg) {
+            const t = document.getElementById('toast'); t.innerText = msg; t.style.opacity = 1;
+            setTimeout(()=>t.style.opacity=0, 2000);
+        }
+
+        // --- START ---
+        const videoElement = document.getElementById('input_video');
+        const hands = new Hands({locateFile: (file) => `https://cdn.jsdelivr.net/npm/@mediapipe/hands/${file}`});
+        hands.setOptions({ maxNumHands: 1, modelComplexity: 1, minDetectionConfidence: 0.7, minTrackingConfidence: 0.7 });
+        hands.onResults(onResults);
+        const camera = new Camera(videoElement, { onFrame: async () => { await hands.send({image: videoElement}); }, width: 1280, height: 720 });
+        camera.start();
+        init();
+
+    </script>
+</body>
+</html>
